@@ -1,0 +1,505 @@
+import datetime
+import numpy as np
+import pandas as pd
+from flask import Flask, render_template, request, jsonify
+from flask_migrate import Migrate
+from models import db, Item, Transaction, Model
+from utils import safe_open_w
+from sklearn.linear_model import LinearRegression
+from sklearn.metrics import mean_squared_error, r2_score
+from sklearn.linear_model import LinearRegression
+from pmdarima import auto_arima
+import joblib
+app = Flask(__name__)
+
+app.config['SQLALCHEMY_DATABASE_URI'] = 'mysql+pymysql://root@localhost/predict'
+
+migrator = Migrate()
+
+db.init_app(app)
+migrator.init_app(app, db)
+
+@app.route('/')
+def index():
+    items = Item.query.all()
+
+    return render_template('upload.html', items=items)
+
+@app.route('/upload', methods=['POST'])
+def upload():
+    file = request.files.get('file')
+
+    save_path = f'uploads/{file.filename}'
+
+    file.save(save_path)
+
+    data = pd.read_excel(save_path)
+
+    for i, row in data.iterrows():
+        item = Item.query.filter(Item.code==row['KODEBARA']).first()
+        if not item:
+            item = Item(
+                name=row['KODEBARA'],
+                code=row['KODEBARA'],
+            )
+            db.session.add(item)
+            db.session.commit()
+
+        transaction = Transaction(
+            item_id=item.id,
+            date=row['TGL'],
+            value=row['QTY']
+        )
+
+        db.session.add(transaction)
+    
+    db.session.commit()
+    return 'success'
+
+@app.route('/bulk-train')
+def bulk_train():
+    items: list[Item] = Item.query.all()
+
+    for item in items:
+        data = [{'date': t.date, 'value': t.value} for t in item.transactions]
+        df = pd.DataFrame(data)
+        df = df.groupby('date')['value'].sum().reset_index()
+        # print(df)
+        if len(df.index) < 7:
+            print("Not enough data")
+            continue
+
+        try:
+            if len(item.models) > 0:
+                print(f'skip {item.name}') 
+                continue
+             
+            ar_model = auto_arima(df['value'], start_p=3, start_q=3,
+                        test='adf',       # use adftest to find optimal 'd'
+                        max_p=6, max_q=6, # maximum p and q
+                        m=1,              # frequency of series
+                        d=None,           # let model determine 'd'
+                        seasonal=False,   # No Seasonality
+                        start_P=0, 
+                        D=0, 
+                        trace=True,
+                        error_action='ignore',  
+                        suppress_warnings=True, 
+                        stepwise=True)
+
+            folder = f'models/{item.name}'
+            filename = f'ar-{datetime.datetime.now().date()}.pkl'
+            save_path = f'{folder}/{filename}'
+
+            joblib.dump(ar_model, safe_open_w(folder, filename, 'wb'))
+
+            item_model_ar: Model = item.get_model('ar')
+
+            if not item_model_ar:
+                model = Model(
+                    item_id=item.id,
+                    file_path=save_path,
+                    type='ar'
+                )
+                db.session.add(model)
+            else:
+                item_model_ar.file_path = save_path
+
+
+            # Menggunakan urutan waktu sebagai fitur untuk Linear Regression
+            df['date'] = pd.to_datetime(df['date'])
+            df['days'] = (df['date'] - df['date'].min()).dt.days
+            X = df[['days']].values
+            y = df['value'].values
+
+            lr_model = LinearRegression()
+            lr_model.fit(X, y)
+
+            folder = f'models/{item.name}'
+            filename = f'lr-{datetime.datetime.now().date()}.pkl'
+            save_path = f'{folder}/{filename}'
+
+            joblib.dump(lr_model, safe_open_w(folder, filename, 'wb'))
+
+            item_model_lr: Model = item.get_model('lr')
+
+            if not item_model_lr:
+                model = Model(
+                    item_id=item.id,
+                    file_path=save_path,
+                    type='lr'
+                )
+                db.session.add(model)
+            else:
+                item_model_lr.file_path = save_path
+
+            db.session.commit()
+        except Exception as e: 
+            print(f"failed to traine {item.name}: {e}")
+            continue
+    return 'succes'
+
+
+@app.route('/train/<id>', methods=['GET'])
+def train(id):
+    item: Item = Item.query.filter(Item.id == id).first()
+    data = [{'date': t.date, 'value': t.value} for t in item.transactions]
+    df = pd.DataFrame(data)
+    df = df.groupby('date')['value'].sum().reset_index()
+    print(df)
+    if len(df.index) < 7:
+        return "Not enough data to train"
+
+    from pmdarima import auto_arima
+    import joblib
+
+    ar_model = auto_arima(df['value'], start_p=1, start_q=1,
+                      test='adf',       # use adftest to find optimal 'd'
+                      max_p=3, max_q=3, # maximum p and q
+                      m=1,              # frequency of series
+                      d=None,           # let model determine 'd'
+                      seasonal=False,   # No Seasonality
+                      start_P=0, 
+                      D=0, 
+                      trace=True,
+                      error_action='ignore',  
+                      suppress_warnings=True, 
+                      stepwise=True)
+
+    folder = f'models/{item.name}'
+    filename = f'ar-{datetime.datetime.now().date()}.pkl'
+    save_path = f'{folder}/{filename}'
+
+    joblib.dump(ar_model, safe_open_w(folder, filename, 'wb'))
+
+    item_model_ar: Model = item.get_model('ar')
+
+    if not item_model_ar:
+        model = Model(
+            item_id=item.id,
+            file_path=save_path,
+            type='ar'
+        )
+        db.session.add(model)
+    else:
+        item_model_ar.file_path = save_path
+
+    # Menggunakan urutan waktu sebagai fitur untuk Linear Regression
+    df['date'] = pd.to_datetime(df['date'])
+    df['days'] = (df['date'] - df['date'].min()).dt.days
+    X = df[['days']].values
+    y = df['value'].values
+
+    from sklearn.linear_model import LinearRegression
+    import joblib
+
+    lr_model = LinearRegression()
+    lr_model.fit(X, y)
+
+    folder = f'models/{item.name}'
+    filename = f'lr-{datetime.datetime.now().date()}.pkl'
+    save_path = f'{folder}/{filename}'
+
+    joblib.dump(lr_model, safe_open_w(folder, filename, 'wb'))
+
+    item_model_lr: Model = item.get_model('lr')
+
+    if not item_model_lr:
+        model = Model(
+            item_id=item.id,
+            file_path=save_path,
+            type='lr'
+        )
+        db.session.add(model)
+    else:
+        item_model_lr.file_path = save_path
+
+    db.session.commit()
+
+    return f"Linear Regression model trained and saved at {save_path}"
+
+
+    # LR
+    # df['date_ordinal'] = pd.to_datetime(df['date']).map(pd.Timestamp.toordinal)
+    # X = df[['date_ordinal']]  # Fitur (tanggal)
+    # y = df['value']  # Target (nilai)
+
+
+    # lr_model = LinearRegression()
+    # lr_model.fit(X, y)
+
+    # folder = f'models/{item.name}'
+    # filename = f'lr-{datetime.datetime.now().date()}.pkl'
+    # save_path = f'{folder}/{filename}'
+
+    # joblib.dump(lr_model, safe_open_w(folder, filename, 'wb'))
+
+    # item_model_lr: Model = item.get_model('lr')
+
+    # if not item_model_lr:
+    #     model = Model(
+    #         item_id=item.id,
+    #         file_path=save_path,
+    #         type='lr'
+    #     )
+    #     db.session.add(model)
+    # else:
+    #     item_model_lr.file_path = save_path
+
+    # db.session.commit()
+
+    # return item.name
+
+@app.route('/predict/<id>', methods=['GET'])
+def predict(id):
+
+    periods = request.args.get('periods', type=int)
+
+    if not periods:
+        return 'Periods must be specified'
+
+    item: Item = Item.query.filter(Item.id == id).first()
+
+    ar_model, lr_model = item.get_model('ar'), item.get_model('lr')
+
+    if not item or not ar_model or not lr_model:
+        return 'Model not found'
+    
+    import joblib
+    import numpy as np
+    from datetime import datetime, timedelta
+    
+    # Membuat DataFrame dari data historis transaksi
+    data = [{'date': t.date, 'value': t.value} for t in item.transactions]
+    df = pd.DataFrame(data)
+    df = df.groupby('date')['value'].sum().reset_index()
+
+    ar_model = joblib.load(ar_model.file_path)
+    lr_model = joblib.load(lr_model.file_path)
+
+    # ARIMA forecast
+    ar_forecast = ar_model.predict(n_periods=periods)
+    
+    # Menghitung hari prediksi untuk Linear Regression
+    last_date = pd.to_datetime(df['date'].max())
+    future_dates = [last_date + timedelta(days=i) for i in range(1, periods + 1)]
+    future_days = [(date - df['date'].min()).days for date in future_dates]
+
+    X_future = np.array(future_days).reshape(-1, 1)
+    
+    # Linear Regression forecast
+    lr_forecast = lr_model.predict(X_future)
+    
+    # Menggabungkan prediksi ARIMA dan Linear Regression
+    final_prediction = (0.5 * np.array(ar_forecast)) + (0.5 * np.array(lr_forecast))
+    
+    # Nilai aktual untuk evaluasi model (harus diambil dari data asli)
+    actual_values = df['value'].tail(periods).values  
+    
+    # Menghitung RMSE dan R-squared
+    rmse = np.sqrt(mean_squared_error(actual_values, final_prediction))
+    r_squared = r2_score(actual_values, final_prediction)
+
+    return {
+        "ARIMA Forecast": ar_forecast.tolist(),
+        "Linear Regression Forecast": lr_forecast.tolist(),
+        "Final Combined Forecast": final_prediction.tolist(),
+        "Total Forecast": sum(final_prediction),
+        "rmse":rmse,
+        "r_squared":r_squared
+    }
+
+
+UPLOAD
+
+@app.route('/upload', methods=['POST'])
+def upload():
+    file = request.files.get('file')
+
+    save_path = f'uploads/{file.filename}'
+
+    file.save(save_path)
+
+    data = pd.read_excel(save_path)
+
+    for i, row in data.iterrows():
+        item = Item.query.filter(Item.code==row['KODEBARA']).first()
+        if not item:
+            item = Item(
+                name=row['KODEBARA'],
+                code=row['KODEBARA'],
+            )
+            db.session.add(item)
+            db.session.commit()
+
+        transaction = Transaction(
+            item_id=item.id,
+            date=row['TGL'],
+            value=row['QTY']
+        )
+
+        db.session.add(transaction)
+    
+    db.session.commit()
+    return 'success'
+
+
+upload new
+
+@app.route('/upload', methods=['GET', 'POST'])
+def upload_page():
+    if request.method == 'POST':
+        # Ambil file dari form
+        file = request.files.get('file')
+        
+        # Cek apakah ada file yang diupload
+        if not file:
+            flash('No file selected')
+            return redirect(request.url)
+        save_path = f'uploads/{file.filename}'
+
+        file.save(save_path)
+
+        data = pd.read_excel(save_path)
+
+        for i, row in data.iterrows():
+            item = Item.query.filter(Item.code==row['KODEBARA']).first()
+            if not item:
+                item = Item(
+                    name=row['KODEBARA'],
+                    code=row['KODEBARA'],
+                )
+                db.session.add(item)
+                db.session.commit()
+
+            transaction = Transaction(
+                item_id=item.id,
+                date=row['TGL'],
+                value=row['QTY']
+            )
+
+            db.session.add(transaction)
+        
+        db.session.commit()
+        flash('File uploaded and processed successfully')
+        return redirect(url_for('upload_page'))
+    return render_template('upload.html')
+
+
+OLD PREDICT 
+@app.route('/predict/<id>', methods=['GET'])
+def predict(id):
+
+    periods = request.args.get('periods', type=int)
+
+    if not periods:
+        return 'Periods must be specified'
+
+    item: Item = Item.query.filter(Item.id == id).first()
+
+    ar_model, lr_model = item.get_model('ar'), item.get_model('lr')
+
+    if not item or not ar_model or not lr_model:
+        return 'Model not found'
+    
+    import joblib
+    import numpy as np
+    from datetime import datetime, timedelta
+    
+    # Membuat DataFrame dari data historis transaksi
+    data = [{'date': t.date, 'value': t.value} for t in item.transactions]
+    df = pd.DataFrame(data)
+    df = df.groupby('date')['value'].sum().reset_index()
+
+    ar_model = joblib.load(ar_model.file_path)
+    lr_model = joblib.load(lr_model.file_path)
+
+    # ARIMA forecast
+    ar_forecast = ar_model.predict(n_periods=periods)
+    
+    # Menghitung hari prediksi untuk Linear Regression
+    last_date = pd.to_datetime(df['date'].max())
+    future_dates = [last_date + timedelta(days=i) for i in range(1, periods + 1)]
+    future_days = [(date - df['date'].min()).days for date in future_dates]
+
+    X_future = np.array(future_days).reshape(-1, 1)
+    
+    # Linear Regression forecast
+    lr_forecast = lr_model.predict(X_future)
+    
+    # Menggabungkan prediksi ARIMA dan Linear Regression
+    final_prediction = (0.5 * np.array(ar_forecast)) + (0.5 * np.array(lr_forecast))
+    
+    # Nilai aktual untuk evaluasi model (harus diambil dari data asli)
+    actual_values = df['value'].tail(periods).values  
+    
+    # Menghitung RMSE dan R-squared
+    rmse = np.sqrt(mean_squared_error(actual_values, final_prediction))
+    r_squared = r2_score(actual_values, final_prediction)
+
+    return {
+        "ARIMA Forecast": ar_forecast.tolist(),
+        "Linear Regression Forecast": lr_forecast.tolist(),
+        "Final Combined Forecast": final_prediction.tolist(),
+        "Total Forecast": sum(final_prediction),
+        "rmse":rmse,
+        "r_squared":r_squared
+    }
+
+
+NEW PREDICT 
+@app.route('/predict/<id>', methods=['GET'])
+def predict(id):
+    # Dapatkan periode prediksi dari URL
+    periods = request.args.get('periods', type=int, default=7)
+
+    # Cari item berdasarkan ID
+    item = Item.query.filter_by(id=id).first()
+
+    if not item:
+        return "Item not found"
+
+    # Dapatkan model ARIMA dan Linear Regression yang sudah dilatih
+    ar_model = item.get_model('ar')
+    lr_model = item.get_model('lr')
+
+    if not ar_model or not lr_model:
+        return "Model not found"
+
+    # Load model dari file yang tersimpan
+    ar_model = joblib.load(ar_model.file_path)
+    lr_model = joblib.load(lr_model.file_path)
+
+    # Dapatkan data historis transaksi untuk item ini
+    transactions = Transaction.query.filter_by(item_id=item.id).order_by(Transaction.date).all()
+
+    # Buat dataframe dari transaksi
+    data = [{'date': t.date, 'value': t.value} for t in transactions]
+    df = pd.DataFrame(data)
+    df['date'] = pd.to_datetime(df['date'])
+    df = df.groupby('date').sum().reset_index()
+
+    # ARIMA predict
+    arima_forecast = ar_model.predict(n_periods=periods)
+
+    # Linear Regression predict
+    df['days'] = (df['date'] - df['date'].min()).dt.days
+    future_days = [(df['date'].max() + pd.Timedelta(days=i) - df['date'].min()).days for i in range(1, periods + 1)]
+    future_days = np.array(future_days).reshape(-1, 1)
+    lr_forecast = lr_model.predict(future_days)
+
+    # Gabungkan hasil prediksi dari ARIMA dan Linear Regression
+    final_prediction = (0.5 * np.array(arima_forecast)) + (0.5 * np.array(lr_forecast))
+
+    # Buat list hasil prediksi untuk dikirim ke template
+    prediction_result = []
+    for i in range(periods):
+        prediction_result.append({
+            'date': df['date'].max() + pd.Timedelta(days=i+1),
+            'arima': arima_forecast[i],
+            'linear': lr_forecast[i],
+            'final': final_prediction[i]
+        })
+
+    # Kirim hasil prediksi ke template
+    return render_template('predict.html', item=item, prediction_result=prediction_result)

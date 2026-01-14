@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}
+Home Page
+{% endblock %}
+
+{% block content %}
+<div class="container py-1 d-flex justify-content-center align-items-center" style="min-height: 30vh;">
+    <div class="card shadow-sm" style="width: 100%; max-width: 800px;">
+    <div class="card-body p-6">
+      <h2 class="mt-2 mb-1 text-center">Uploads</h2>
+                    <!-- Display flash messages -->
+                    {% with messages = get_flashed_messages(with_categories=true) %}
+                    {% if messages %}
+                        {% for category, message in messages %}
+                        <div class="alert alert-{{ 'info' if category == 'message' else category }} alert-dismissible fade show" role="alert">
+                            {{ message }}
+                            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                        </div>
+                        {% endfor %}
+                    {% endif %}
+                    {% endwith %}
+
+                    <form method="POST" action='/upload' enctype="multipart/form-data">
+                        <div class="form-group">
+                            <input type="file" class="form-control-file" name="file" id="file" multiple required>
+                        </div>
+                        <button type="submit" class="btn-primary w-100">Upload</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+<div class="container py-3 d-flex justify-content-center align-items-center">
+    <a href="/bulk-train" class="btn btn-primary mx-2">Bulk-Train</a>
+    <a href="/bulk-predict?periods=20" class="btn btn-primary">Predict</a>
+</div>
+<!-- <div style="margin-left:150px; margin-right:150px;">
+    <table class="table table-bordered">
+        <thead>
+            <tr>
+                <th>KODEBARANG</th>
+                <th>TRAINED</th>
+                <th>MODEL</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for item in items %}
+            <tr>
+                <td>{{item.code}}</td>
+                <td>{{item.get_model('ar') and item.get_model('lr')}}</td>
+                <td>
+                    <a href="/train/{{item.id}}">Train</a>
+                    <a href="/predict/{{item.id}}?periods=7">Predict</a>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div> -->
+
+{% endblock %}

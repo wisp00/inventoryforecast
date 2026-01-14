@@ -1,0 +1,15 @@
+venv/
+env/
+ENV/
+__pycache__/
+models/
+uploads/
+.env
+*.sqlite3
+*.pkl
+*.xls
+*.xlsx
+*.csv
+data/
+migrations/
+core/

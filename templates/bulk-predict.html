@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container">
+    <h2 class="mt-5">Hasil Prediksi Kebutuhan Stok Toko Jaya Abadi</h2>
+    <p><strong>Untuk 30 Hari Kedepan dari:</strong> {{ global_last_transaction_date }}</p>
+
+    <div class="row mb-3">
+        <div class="col-md-6">
+            <input type="text" id="searchInput" class="form-control" placeholder="Cari Kode Barang...">
+        </div>
+        <div class="col-md-6 text-right">
+            <button class="btn btn-primary" onclick="sortTable(0)">Urutkan Kode Barang</button>
+            <button class="btn btn-secondary" onclick="sortTable(1)">Urutkan Total</button>
+            <button id="exportExcelBtn" class="btn btn-success">Ekspor ke Excel</button>
+        </div>
+    </div>
+
+    <table class="table table-bordered" id="predictionTable">
+        <thead>
+            <tr>
+                <td><b> Nama Barang</b> </td>
+                <td><b> Total (Pcs)</b></td>
+            </tr>
+        </thead>
+        <tbody>
+            {% for item in items %}
+            <tr>
+                <td>{{item.item.name}}</td>
+                <td>{{ item.total }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<script>
+    // Search Functionality
+    document.getElementById('searchInput').addEventListener('input', function () {
+        const filter = this.value.toUpperCase();
+        const table = document.getElementById('predictionTable');
+        const rows = table.getElementsByTagName('tr');
+
+        for (let i = 1; i < rows.length; i++) {
+            const kodeBarangCell = rows[i].getElementsByTagName('td')[0];
+            if (kodeBarangCell) {
+                const kodeBarang = kodeBarangCell.textContent || kodeBarangCell.innerText;
+                rows[i].style.display = kodeBarang.toUpperCase().indexOf(filter) > -1 ? '' : 'none';
+            }
+        }
+    });
+
+    // Sort Functionality
+    function sortTable(columnIndex) {
+        const table = document.getElementById('predictionTable');
+        const rows = Array.from(table.getElementsByTagName('tr')).slice(1); 
+        const isNumeric = columnIndex === 1;
+
+        rows.sort((a, b) => {
+            const cellA = a.getElementsByTagName('td')[columnIndex].innerText || a.getElementsByTagName('td')[columnIndex].textContent;
+            const cellB = b.getElementsByTagName('td')[columnIndex].innerText || b.getElementsByTagName('td')[columnIndex].textContent;
+
+            if (isNumeric) {
+                return (parseFloat(cellA) || 0) - (parseFloat(cellB) || 0);
+            }
+            return cellA.localeCompare(cellB);
+        });
+
+        rows.forEach(row => table.appendChild(row)); 
+    }
+
+    // Export Excel Button click event
+    document.getElementById('exportExcelBtn').addEventListener('click', function() {
+        const urlParams = new URLSearchParams(window.location.search);
+        const periods = urlParams.get('periods');
+        if (!periods) {
+            alert('Mohon isi parameter periods pada URL sebelum ekspor.');
+            return;
+        }
+        // Redirect ke URL export dengan parameters periods dan export=excel
+        const exportUrl = `${window.location.pathname}?periods=${periods}&export=excel`;
+        window.location.href = exportUrl;
+    });
+</script>
+{% endblock content %}

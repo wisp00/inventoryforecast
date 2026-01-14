@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Prediction Result</title>
+    <link rel="stylesheet" href="https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/css/bootstrap.min.css">
+</head>
+<body>
+    <div class="container">
+        <h2 class="mt-5">Hasil Prediksi Untuk Kode Barang <strong>{{ item.name }}</strong></h2>
+
+        <!--Forecast -->
+        <div class="alert alert-info mt-3">
+            <h4>Total Prediksi: {{ total_forecast }} Pcs</h4>
+        </div>
+
+        <!--Table -->
+        <table class="table table-bordered mt-3">
+            <thead class="thead-dark">
+                <tr>
+                    <th>ARIMA Forecast</th>
+                    <th>Linear Regression Forecast</th>
+                    <th>Final Combined Forecast (day)</th>
+                    <!-- <th>RMSE</th>
+                    <th>RMSE (%)</th>
+                    <th>R-squared</th> -->
+                    <!-- <th>R-squared (%)</th> -->
+                </tr>
+            </thead>
+            <tbody>
+                {% for prediction in prediction_result %}
+                <tr>
+                    <td>{{ prediction.arima }}</td>
+                    <td>{{ prediction.linear }}</td>
+                    <td>{{ prediction.final }}</td>
+                    <!-- <td>{{ prediction.rmse }}</td>
+                    <td>{{ prediction.rmse_percentage|round(2) }}%</td>
+                    <td>{{ prediction.r_squared }}</td> -->
+                    <!-- <td>{{ prediction.r_squared_percentage|round(2) }}%</td>> -->
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</body>
+</html>

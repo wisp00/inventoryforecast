@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container">
+    <form action="/uploads" method="post" enctype="multipart/form-data">
+        <!-- <input type="file" name="file" id="file" /> -->
+        <!-- <div class="mb-3">
+            <label for="formFileMultiple" class="form-label">Input files</label>
+            <input class="form-control" type="file" id="formFileMultiple"name="file" id="file" multiple>
+          </div> -->
+        <input type="submit" value="Upload" class="my-2" />
+    </form>
+    
+    <div style="margin-left:150px; margin-right:150px;">
+    <table class="table table-bordered">
+        <thead>
+            <tr>
+                <th>KODEBARANG</th>
+                <th>TRAINED</th>
+                <th>MODEL</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for item in items %}
+            <tr>
+                <td>{{item.code}}</td>
+                <td>{{item.get_model('ar') and item.get_model('lr')}}</td>
+                <td>
+                    <a href="/train/{{item.id}}">Train</a>
+                    <a href="/predict/{{item.id}}?periods=30">Predict</a>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+</div>
+{% endblock content %}
